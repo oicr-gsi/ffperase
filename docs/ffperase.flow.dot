@@ -18,7 +18,7 @@ digraph ffperase {
     label="workflow inputs"; labeljust=c;
     style="filled,rounded"; fillcolor="#f7f7f7"; color="#cccccc";
     node [shape=note fillcolor="#ffffff" color="#888888"];
-    INPUTS [label="bam\nbamIndex\nvcf\ncoverage\nmedianInsert\noutputFileNamePrefix\nmutationTypes\npassOnly\ndoPlots\nchromosomes\nreference"]
+    INPUTS [label="bam\nbamIndex\nvcf\noutputFileNamePrefix\ncoverage\nmedianInsert\nmutationTypes\npassOnly\ndoPlots\nchromosomes\nreference"]
   }
   prepareInputs [label="prepareInputs"]
   mergeArtifactMetrics [label="mergeArtifactMetrics"]
@@ -56,7 +56,7 @@ digraph ffperase {
     label="workflow outputs"; labeljust=c;
     style="filled,rounded"; fillcolor="#f7f7f7"; color="#cccccc";
     node [shape=note fillcolor="#ffffff" color="#888888"];
-    OUTPUTS [label="preAdapterMetrics\nbaitBiasMetrics\nsnvClassified\nindelClassified\nsnvDistributionPlot\nsnvCircosPlot\nindelDistributionPlot\nindelCircosPlot"]
+    OUTPUTS [label="preAdapterMetrics\nbaitBiasMetrics\nbamStats\nsnvClassified\nindelClassified\nsnvDistributionPlot\nsnvCircosPlot\nindelDistributionPlot\nindelCircosPlot"]
   }
 
   mergeArtifactMetrics -> annotateIndels

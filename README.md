@@ -4,9 +4,9 @@
 
 ![ffperase workflow flowchart](./docs/ffperase.flow.svg)
 
-Classifies somatic SNVs and indels called on an FFPE tumour as real or FFPE artifact with [FFPErase](https://github.com/papaemmelab/nf-ffperase). For each variant, a pileup of the tumour BAM gives the allele fraction, base and mapping qualities, strand bias, insert size and read position of the supporting reads. Picard CollectSequencingArtifactMetrics, run per chromosome and merged, gives the genome-wide pre-adapter and bait-bias error rates for each base change and trinucleotide context. A random-forest model trained by the FFPErase authors (one for SNVs, one for indels) then scores every variant; ARTIFACT_predicts is True for a predicted artifact and ARTIFACT_raw_predicts is the artifact probability.
+Classifies somatic SNVs and indels called on an FFPE tumour as real or FFPE artifact with [FFPErase](https://github.com/papaemmelab/nf-ffperase). For each variant, a pileup of the tumour BAM gives the allele fraction, base and mapping qualities, strand bias, insert size and read position of the supporting reads. Picard CollectSequencingArtifactMetrics, run per chromosome and merged, gives the genome-wide pre-adapter and bait-bias error rates for each base change and trinucleotide context. Median depth and insert size, which normalise the per-variant values, are measured from the same per-chromosome read stream unless given as inputs. A random-forest model trained by the FFPErase authors (one for SNVs, one for indels) then scores every variant; ARTIFACT_predicts is True for a predicted artifact and ARTIFACT_raw_predicts is the artifact probability.
 
-The Nextflow pipeline is not used: each of its processes is a WDL task here, running the upstream scripts unchanged. Variants are classified by REF and first ALT allele: SNVs where both are one base, indels where their lengths differ; other records are skipped.
+The Nextflow pipeline is not used: each of its processes is a WDL task here, running the upstream scripts unchanged. The reference is soft-masked, so the pileup and the features read an upper-case copy of the contigs carrying variants. Variants are classified by REF and first ALT allele: SNVs where both are one base, indels where their lengths differ; other records are skipped.
 
 FFPErase is free for academic research and noncommercial use only; see its license.
 
@@ -41,14 +41,14 @@ Parameter|Value|Description
 `bam`|File|Tumour BAM the variants were called from
 `bamIndex`|File|Index of the tumour BAM
 `vcf`|File|Somatic variant calls for the tumour, plain or gzipped VCF (e.g. Mutect2 filtered calls)
-`coverage`|Int|Median coverage of the tumour BAM, used to normalise read depth
-`medianInsert`|Int|Median insert size of the tumour BAM, used to normalise insert sizes
 `outputFileNamePrefix`|String|Prefix for output file names
 
 
 #### Optional workflow parameters:
 Parameter|Value|Default|Description
 ---|---|---|---
+`coverage`|Int?|None|Median depth of the tumour BAM, used to normalise read depth. Default: measured from the BAM over the chromosomes analysed
+`medianInsert`|Int?|None|Median insert size of the tumour BAM, used to normalise insert sizes. Default: measured from the BAM over the chromosomes analysed
 `mutationTypes`|String|"both"|Variants to classify: snvs, indels or both. Each type has its own model
 `passOnly`|Boolean|true|Classify only variants whose FILTER is PASS or '.'
 `doPlots`|Boolean|true|Draw the classification summary and circos plots
@@ -60,15 +60,15 @@ Parameter|Value|Default|Description
 Parameter|Value|Default|Description
 ---|---|---|---
 `prepareInputs.chunkSize`|Int|5000|Variants per pileup job
-`prepareInputs.modules`|String|"ffperase/1.0.0"|Environment modules to load besides genomeModule
+`prepareInputs.modules`|String|"samtools/1.16.1 ffperase/1.0.0"|Environment modules to load besides genomeModule
 `prepareInputs.jobMemory`|Int|4|Memory allocated for this job (GB)
 `prepareInputs.cores`|Int|1|Number of cores allocated for this job
-`prepareInputs.timeout`|Int|2|Hours before the job is killed
+`prepareInputs.timeout`|Int|4|Hours before the job is killed
 `collectArtifactMetrics.minMapq`|Int|0|Minimum mapping quality of reads counted
 `collectArtifactMetrics.minBaseq`|Int|0|Minimum base quality of bases counted
 `collectArtifactMetrics.modules`|String|"samtools/1.16.1 ffperase/1.0.0"|Environment modules to load besides genomeModule
 `collectArtifactMetrics.jobMemory`|Int|8|Memory allocated for this job (GB); Java gets 2 GB less
-`collectArtifactMetrics.cores`|Int|1|Number of cores allocated for this job
+`collectArtifactMetrics.cores`|Int|3|Number of cores allocated for this job; the read stream feeds Picard, samtools depth and samtools stats at once
 `collectArtifactMetrics.timeout`|Int|12|Hours before the job is killed
 `mergeArtifactMetrics.modules`|String|"ffperase/1.0.0"|Environment modules to load
 `mergeArtifactMetrics.jobMemory`|Int|4|Memory allocated for this job (GB)
@@ -81,7 +81,7 @@ Parameter|Value|Default|Description
 `pileupSnvs.jobMemory`|Int|8|Memory allocated for this job (GB)
 `pileupSnvs.cores`|Int|1|Number of cores allocated for this job
 `pileupSnvs.timeout`|Int|12|Hours before the job is killed
-`annotateSnvs.modules`|String|"ffperase/1.0.0"|Environment modules to load besides genomeModule
+`annotateSnvs.modules`|String|"ffperase/1.0.0"|Environment modules to load
 `annotateSnvs.jobMemory`|Int|16|Memory allocated for this job (GB)
 `annotateSnvs.cores`|Int|1|Number of cores allocated for this job
 `annotateSnvs.timeout`|Int|4|Hours before the job is killed
@@ -100,7 +100,7 @@ Parameter|Value|Default|Description
 `pileupIndels.jobMemory`|Int|8|Memory allocated for this job (GB)
 `pileupIndels.cores`|Int|1|Number of cores allocated for this job
 `pileupIndels.timeout`|Int|12|Hours before the job is killed
-`annotateIndels.modules`|String|"ffperase/1.0.0"|Environment modules to load besides genomeModule
+`annotateIndels.modules`|String|"ffperase/1.0.0"|Environment modules to load
 `annotateIndels.jobMemory`|Int|16|Memory allocated for this job (GB)
 `annotateIndels.cores`|Int|1|Number of cores allocated for this job
 `annotateIndels.timeout`|Int|4|Hours before the job is killed
@@ -120,6 +120,7 @@ Output | Type | Description | Labels
 ---|---|---|---
 `preAdapterMetrics`|File|Pre-adapter error rates by base change and trinucleotide context, summed over all chromosomes|vidarr_label: preAdapterMetrics
 `baitBiasMetrics`|File|Bait-bias error rates by base change and trinucleotide context, summed over all chromosomes|vidarr_label: baitBiasMetrics
+`bamStats`|File|Median depth and median insert size measured from the BAM over the chromosomes analysed; used unless coverage or medianInsert is given|vidarr_label: bamStats
 `snvClassified`|File?|SNVs with their features and the artifact call (ARTIFACT_predicts) and probability (ARTIFACT_raw_predicts)|vidarr_label: snvClassified
 `indelClassified`|File?|Indels with their features and the artifact call (ARTIFACT_predicts) and probability (ARTIFACT_raw_predicts)|vidarr_label: indelClassified
 `snvDistributionPlot`|File?|Counts and artifact-probability distribution of the SNVs, overall and by chromosome|vidarr_label: snvDistributionPlot
@@ -156,13 +157,15 @@ This section lists command(s) run by ffperase workflow
     fi
 
     # Classify by REF and the first ALT, the allele the pileup looks at
-    python3 - "~{vcf}" "~{mutationTypes}" "~{chunkSize}" "~{passOnly}" requested.txt <<'PYEOF'
+    python3 - "~{vcf}" "~{mutationTypes}" "~{chunkSize}" "~{passOnly}" requested.txt "~{refFasta}.fai" <<'PYEOF'
     import gzip
     import sys
 
     vcf_path, types, chunk_size, pass_only = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4] == "true"
     with open(sys.argv[5]) as requested:
         keep_chromosomes = {line.strip() for line in requested if line.strip()}
+    with open(sys.argv[6]) as fai:
+        reference_contigs = [line.split("\t", 1)[0] for line in fai]
     wanted = {"snvs", "indels"} if types == "both" else {types}
     opener = gzip.open if vcf_path.endswith(".gz") else open
     header = []
@@ -198,8 +201,26 @@ This section lists command(s) run by ffperase workflow
         with open(f"{kind}.count", "w") as count:
             count.write(f"{len(records)}\n")
         print(f"{kind}: {len(records)}", file=sys.stderr)
+
+    # Contigs carrying the variants kept, in reference order
+    used = {line.split("\t", 1)[0] for kind, records in kept.items() if kind in wanted for line in records}
+    unknown = used.difference(reference_contigs)
+    if unknown:
+        sys.exit(f"variants on contigs not in the reference: {' '.join(sorted(unknown))}")
+    with open("variant_contigs.txt", "w") as contigs:
+        contigs.writelines(f"{name}\n" for name in reference_contigs if name in used)
     print(f"skipped by chromosome: {skipped['chromosome']}, by FILTER: {skipped['filtered']}, other records: {skipped['other']}", file=sys.stderr)
     PYEOF
+
+    # The reference may be soft-masked, but the feature scripts compare its bases with
+    # upper-case alleles and Picard's upper-case contexts, so they get an upper-case copy
+    if [ -s variant_contigs.txt ]; then
+      xargs -a variant_contigs.txt -d '\n' samtools faidx "~{refFasta}" \
+        | awk '/^>/ { print; next } { print toupper($0) }' > reference_upper.fa
+      samtools faidx reference_upper.fa
+    else
+      touch reference_upper.fa reference_upper.fa.fai
+    fi
 ```
 ```
     set -euo pipefail
@@ -208,8 +229,20 @@ This section lists command(s) run by ffperase workflow
     ln -s "~{bam}" input.bam
     ln -s "~{bamIndex}" input.bam.bai
 
+    # One read of the chromosome feeds three consumers. samtools depth skips unmapped,
+    # secondary, QC-fail and duplicate reads, as the variant pileup does, so the median
+    # depth normalises the variant depths on the same terms.
+    mkfifo to_depth to_stats
+    samtools depth - < to_depth \
+      | awk -v OFS='\t' '{ count[$3]++ } END { for (d in count) print d, count[d] }' \
+      > "depth_~{chromosome}.hist" &
+    depth_job=$!
+    samtools stats - < to_stats | awk -v OFS='\t' '$1 == "IS" { print $2, $3 }' > "insert_~{chromosome}.hist" &
+    stats_job=$!
+
     # CollectSequencingArtifactMetrics reads its input once, so a stream works
     samtools view -h input.bam "~{chromosome}" \
+      | tee to_depth to_stats \
       | java -Xmx~{javaMemory}G -jar "$FFPERASE_ROOT/share/picard.jar" CollectSequencingArtifactMetrics \
           I=/dev/stdin \
           O="artifacts_~{chromosome}" \
@@ -217,6 +250,8 @@ This section lists command(s) run by ffperase workflow
           MINIMUM_MAPPING_QUALITY=~{minMapq} \
           MINIMUM_QUALITY_SCORE=~{minBaseq} \
           VALIDATION_STRINGENCY=LENIENT
+    wait "${depth_job}"
+    wait "${stats_job}"
 ```
 ```
     set -euo pipefail
@@ -229,14 +264,48 @@ This section lists command(s) run by ffperase workflow
 
     mv pre_adapter_metrics.tsv "~{outputFileNamePrefix}_pre_adapter_metrics.tsv"
     mv bait_bias_metrics.tsv "~{outputFileNamePrefix}_bait_bias_metrics.tsv"
+
+    # Medians of the summed histograms; the depth is over covered positions only
+    python3 - "~{write_lines(depthParts)}" "~{write_lines(insertParts)}" <<'PYEOF'
+    import sys
+    from collections import Counter
+
+
+    def median(list_file):
+        counts = Counter()
+        with open(list_file) as parts:
+            for path in parts:
+                with open(path.strip()) as histogram:
+                    for line in histogram:
+                        value, n = line.split()
+                        counts[int(value)] += int(n)
+        half = sum(counts.values()) / 2
+        seen = 0
+        for value in sorted(counts):
+            seen += counts[value]
+            if seen >= half:
+                return value
+        sys.exit(f"no data in the histograms listed in {list_file}")
+
+
+    depth, insert = median(sys.argv[1]), median(sys.argv[2])
+    for name, value in (("depth", depth), ("insert", insert)):
+        with open(f"median_{name}.txt", "w") as out:
+            out.write(f"{value}\n")
+    print(f"median depth: {depth}, median insert size: {insert}", file=sys.stderr)
+    PYEOF
+    printf 'median_depth\tmedian_insert_size\n%s\t%s\n' "$(cat median_depth.txt)" "$(cat median_insert.txt)" \
+      > "~{outputFileNamePrefix}_bam_stats.tsv"
 ```
 ```
     set -euo pipefail
 
     ln -s "~{bam}" input.bam
     ln -s "~{bamIndex}" input.bam.bai
+    ln -s "~{reference}" reference.fa
+    ln -s "~{referenceIndex}" reference.fa.fai
 
-    annotate_w_pileup input.bam "~{refFasta}" "~{variants}" "pileup_~{chunkName}.txt" \
+    annotate_w_pileup input.bam reference.fa "~{variants}" "pileup_~{chunkName}.txt" \
       --mapq ~{minMapq} \
       --baseq ~{minBaseq} \
       --depth ~{minDepth} \
@@ -244,6 +313,9 @@ This section lists command(s) run by ffperase workflow
 ```
 ```
     set -euo pipefail
+
+    ln -s "~{reference}" reference.fa
+    ln -s "~{referenceIndex}" reference.fa.fai
 
     # Depth and insert size are normalised with a logarithm in this base
     if [ ~{coverage} -le 1 ] || [ ~{medianInsert} -le 1 ]; then
@@ -262,7 +334,7 @@ This section lists command(s) run by ffperase workflow
       --pileup pileup.txt \
       --picard_preadapter "~{preAdapterMetrics}" \
       --picard_baitbias "~{baitBiasMetrics}" \
-      --reference "~{refFasta}" \
+      --reference reference.fa \
       --coverage ~{coverage} \
       --median_insert ~{medianInsert} \
       --mutation_type ~{mutationType} \

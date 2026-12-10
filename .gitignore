@@ -4,4 +4,6 @@ __pycache__/
 cromwell-executions/
 cromwell-workflow-logs/
 devlog.txt
-tests/moduletest_*.json
+tests/cluster_*.json
+ffperase_moduletest.wdl
+tests/output/

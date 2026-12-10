@@ -19,9 +19,9 @@ workflow ffperase {
     File bam
     File bamIndex
     File vcf
-    Int coverage
-    Int medianInsert
     String outputFileNamePrefix
+    Int? coverage
+    Int? medianInsert
     String mutationTypes = "both"
     Boolean passOnly = true
     Boolean doPlots = true
@@ -33,8 +33,8 @@ workflow ffperase {
     bam: "Tumour BAM the variants were called from"
     bamIndex: "Index of the tumour BAM"
     vcf: "Somatic variant calls for the tumour, plain or gzipped VCF (e.g. Mutect2 filtered calls)"
-    coverage: "Median coverage of the tumour BAM, used to normalise read depth"
-    medianInsert: "Median insert size of the tumour BAM, used to normalise insert sizes"
+    coverage: "Median depth of the tumour BAM, used to normalise read depth. Default: measured from the BAM over the chromosomes analysed"
+    medianInsert: "Median insert size of the tumour BAM, used to normalise insert sizes. Default: measured from the BAM over the chromosomes analysed"
     outputFileNamePrefix: "Prefix for output file names"
     mutationTypes: "Variants to classify: snvs, indels or both. Each type has its own model"
     passOnly: "Classify only variants whose FILTER is PASS or '.'"
@@ -63,6 +63,7 @@ workflow ffperase {
       passOnly = passOnly,
       chromosomes = chromosomes,
       chromBed = genome.chromBed,
+      refFasta = genome.refFasta,
       genomeModule = genome.genomeModule
   }
 
@@ -81,8 +82,13 @@ workflow ffperase {
     input:
       preAdapterParts = collectArtifactMetrics.preAdapter,
       baitBiasParts = collectArtifactMetrics.baitBias,
+      depthParts = collectArtifactMetrics.depthHistogram,
+      insertParts = collectArtifactMetrics.insertHistogram,
       outputFileNamePrefix = outputFileNamePrefix
   }
+
+  Int coverageUsed = select_first([coverage, mergeArtifactMetrics.medianDepth])
+  Int medianInsertUsed = select_first([medianInsert, mergeArtifactMetrics.medianInsertSize])
 
   if (runSnvs && prepareInputs.snvCount > 0) {
     scatter (chunk in prepareInputs.snvChunks) {
@@ -92,8 +98,8 @@ workflow ffperase {
           bamIndex = bamIndex,
           variants = chunk,
           mutationType = "snvs",
-          refFasta = genome.refFasta,
-          genomeModule = genome.genomeModule
+          reference = prepareInputs.referenceUpper,
+          referenceIndex = prepareInputs.referenceUpperIndex
       }
     }
 
@@ -102,12 +108,12 @@ workflow ffperase {
         pileups = pileupSnvs.pileupTable,
         preAdapterMetrics = mergeArtifactMetrics.preAdapterMetrics,
         baitBiasMetrics = mergeArtifactMetrics.baitBiasMetrics,
-        coverage = coverage,
-        medianInsert = medianInsert,
+        coverage = coverageUsed,
+        medianInsert = medianInsertUsed,
         mutationType = "snvs",
         outputFileNamePrefix = outputFileNamePrefix,
-        refFasta = genome.refFasta,
-        genomeModule = genome.genomeModule
+        reference = prepareInputs.referenceUpper,
+        referenceIndex = prepareInputs.referenceUpperIndex
     }
 
     call classifyVariants as classifySnvs {
@@ -139,8 +145,8 @@ workflow ffperase {
           bamIndex = bamIndex,
           variants = chunk,
           mutationType = "indels",
-          refFasta = genome.refFasta,
-          genomeModule = genome.genomeModule
+          reference = prepareInputs.referenceUpper,
+          referenceIndex = prepareInputs.referenceUpperIndex
       }
     }
 
@@ -149,12 +155,12 @@ workflow ffperase {
         pileups = pileupIndels.pileupTable,
         preAdapterMetrics = mergeArtifactMetrics.preAdapterMetrics,
         baitBiasMetrics = mergeArtifactMetrics.baitBiasMetrics,
-        coverage = coverage,
-        medianInsert = medianInsert,
+        coverage = coverageUsed,
+        medianInsert = medianInsertUsed,
         mutationType = "indels",
         outputFileNamePrefix = outputFileNamePrefix,
-        refFasta = genome.refFasta,
-        genomeModule = genome.genomeModule
+        reference = prepareInputs.referenceUpper,
+        referenceIndex = prepareInputs.referenceUpperIndex
     }
 
     call classifyVariants as classifyIndels {
@@ -181,6 +187,7 @@ workflow ffperase {
   output {
     File preAdapterMetrics = mergeArtifactMetrics.preAdapterMetrics
     File baitBiasMetrics = mergeArtifactMetrics.baitBiasMetrics
+    File bamStats = mergeArtifactMetrics.bamStats
     File? snvClassified = classifySnvs.classified
     File? indelClassified = classifyIndels.classified
     File? snvDistributionPlot = plotSnvs.distributionPlot
@@ -192,7 +199,7 @@ workflow ffperase {
   meta {
     author: "Gavin Peng"
     email: "gpeng@oicr.on.ca"
-    description: "Classifies somatic SNVs and indels called on an FFPE tumour as real or FFPE artifact with [FFPErase](https://github.com/papaemmelab/nf-ffperase). For each variant, a pileup of the tumour BAM gives the allele fraction, base and mapping qualities, strand bias, insert size and read position of the supporting reads. Picard CollectSequencingArtifactMetrics, run per chromosome and merged, gives the genome-wide pre-adapter and bait-bias error rates for each base change and trinucleotide context. A random-forest model trained by the FFPErase authors (one for SNVs, one for indels) then scores every variant; ARTIFACT_predicts is True for a predicted artifact and ARTIFACT_raw_predicts is the artifact probability.\n\nThe Nextflow pipeline is not used: each of its processes is a WDL task here, running the upstream scripts unchanged. Variants are classified by REF and first ALT allele: SNVs where both are one base, indels where their lengths differ; other records are skipped.\n\nFFPErase is free for academic research and noncommercial use only; see its license.\n\n## Resources\n\n* `ffperase/1.0.0` sets `FFPERASE_ROOT`: the upstream scripts and binaries in `bin/`, Picard 2.25.6 in `share/`, with Python 3.9 and scikit-learn 0.24.1, which the models need.\n* `ffperase-models/20250423` sets `FFPERASE_MODELS_ROOT`: `model.snvs.joblib` and `model.indels.joblib`.\n* `ffperase-report/1.0.0`: pyCirclize in a Python environment of its own, which cannot be loaded together with `ffperase`; the plot template comes from `ffperase`.\n* `hg38-ffperase/1.0.0` sets `HG38_FFPERASE_ROOT`: `hg38.primary.bed` (chr1-22, X, Y) and the UCSC `cytoBand.txt`.\n* `hg38/p12` sets `HG38_ROOT`: the reference FASTA with its `.fai` and `.dict`."
+    description: "Classifies somatic SNVs and indels called on an FFPE tumour as real or FFPE artifact with [FFPErase](https://github.com/papaemmelab/nf-ffperase). For each variant, a pileup of the tumour BAM gives the allele fraction, base and mapping qualities, strand bias, insert size and read position of the supporting reads. Picard CollectSequencingArtifactMetrics, run per chromosome and merged, gives the genome-wide pre-adapter and bait-bias error rates for each base change and trinucleotide context. Median depth and insert size, which normalise the per-variant values, are measured from the same per-chromosome read stream unless given as inputs. A random-forest model trained by the FFPErase authors (one for SNVs, one for indels) then scores every variant; ARTIFACT_predicts is True for a predicted artifact and ARTIFACT_raw_predicts is the artifact probability.\n\nThe Nextflow pipeline is not used: each of its processes is a WDL task here, running the upstream scripts unchanged. The reference is soft-masked, so the pileup and the features read an upper-case copy of the contigs carrying variants. Variants are classified by REF and first ALT allele: SNVs where both are one base, indels where their lengths differ; other records are skipped.\n\nFFPErase is free for academic research and noncommercial use only; see its license.\n\n## Resources\n\n* `ffperase/1.0.0` sets `FFPERASE_ROOT`: the upstream scripts and binaries in `bin/`, Picard 2.25.6 in `share/`, with Python 3.9 and scikit-learn 0.24.1, which the models need.\n* `ffperase-models/20250423` sets `FFPERASE_MODELS_ROOT`: `model.snvs.joblib` and `model.indels.joblib`.\n* `ffperase-report/1.0.0`: pyCirclize in a Python environment of its own, which cannot be loaded together with `ffperase`; the plot template comes from `ffperase`.\n* `hg38-ffperase/1.0.0` sets `HG38_FFPERASE_ROOT`: `hg38.primary.bed` (chr1-22, X, Y) and the UCSC `cytoBand.txt`.\n* `hg38/p12` sets `HG38_ROOT`: the reference FASTA with its `.fai` and `.dict`."
     dependencies: [
       {
         name: "ffperase/1.0.0",
@@ -219,6 +226,10 @@ workflow ffperase {
       baitBiasMetrics: {
         description: "Bait-bias error rates by base change and trinucleotide context, summed over all chromosomes",
         vidarr_label: "baitBiasMetrics"
+      },
+      bamStats: {
+        description: "Median depth and median insert size measured from the BAM over the chromosomes analysed; used unless coverage or medianInsert is given",
+        vidarr_label: "bamStats"
       },
       snvClassified: {
         description: "SNVs with their features and the artifact call (ARTIFACT_predicts) and probability (ARTIFACT_raw_predicts)",
@@ -256,11 +267,12 @@ task prepareInputs {
     Array[String] chromosomes
     Int chunkSize = 5000
     String chromBed
+    String refFasta
     String genomeModule
-    String modules = "ffperase/1.0.0"
+    String modules = "samtools/1.16.1 ffperase/1.0.0"
     Int jobMemory = 4
     Int cores = 1
-    Int timeout = 2
+    Int timeout = 4
   }
 
   parameter_meta {
@@ -270,6 +282,7 @@ task prepareInputs {
     chromosomes: "Chromosomes to keep; empty for all those in chromBed"
     chunkSize: "Variants per pileup job"
     chromBed: "Chromosomes to collect artifact metrics on, one per line"
+    refFasta: "Reference FASTA, with its .fai; an upper-case copy of the contigs carrying variants is made from it"
     genomeModule: "Modules providing the reference genome and its resource files"
     modules: "Environment modules to load besides genomeModule"
     jobMemory: "Memory allocated for this job (GB)"
@@ -300,13 +313,15 @@ task prepareInputs {
     fi
 
     # Classify by REF and the first ALT, the allele the pileup looks at
-    python3 - "~{vcf}" "~{mutationTypes}" "~{chunkSize}" "~{passOnly}" requested.txt <<'PYEOF'
+    python3 - "~{vcf}" "~{mutationTypes}" "~{chunkSize}" "~{passOnly}" requested.txt "~{refFasta}.fai" <<'PYEOF'
     import gzip
     import sys
 
     vcf_path, types, chunk_size, pass_only = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4] == "true"
     with open(sys.argv[5]) as requested:
         keep_chromosomes = {line.strip() for line in requested if line.strip()}
+    with open(sys.argv[6]) as fai:
+        reference_contigs = [line.split("\t", 1)[0] for line in fai]
     wanted = {"snvs", "indels"} if types == "both" else {types}
     opener = gzip.open if vcf_path.endswith(".gz") else open
     header = []
@@ -342,8 +357,26 @@ task prepareInputs {
         with open(f"{kind}.count", "w") as count:
             count.write(f"{len(records)}\n")
         print(f"{kind}: {len(records)}", file=sys.stderr)
+
+    # Contigs carrying the variants kept, in reference order
+    used = {line.split("\t", 1)[0] for kind, records in kept.items() if kind in wanted for line in records}
+    unknown = used.difference(reference_contigs)
+    if unknown:
+        sys.exit(f"variants on contigs not in the reference: {' '.join(sorted(unknown))}")
+    with open("variant_contigs.txt", "w") as contigs:
+        contigs.writelines(f"{name}\n" for name in reference_contigs if name in used)
     print(f"skipped by chromosome: {skipped['chromosome']}, by FILTER: {skipped['filtered']}, other records: {skipped['other']}", file=sys.stderr)
     PYEOF
+
+    # The reference may be soft-masked, but the feature scripts compare its bases with
+    # upper-case alleles and Picard's upper-case contexts, so they get an upper-case copy
+    if [ -s variant_contigs.txt ]; then
+      xargs -a variant_contigs.txt -d '\n' samtools faidx "~{refFasta}" \
+        | awk '/^>/ { print; next } { print toupper($0) }' > reference_upper.fa
+      samtools faidx reference_upper.fa
+    else
+      touch reference_upper.fa reference_upper.fa.fai
+    fi
   >>>
 
   runtime {
@@ -359,6 +392,8 @@ task prepareInputs {
     Array[File] indelChunks = glob("indels_*.vcf")
     Int snvCount = read_int("snvs.count")
     Int indelCount = read_int("indels.count")
+    File referenceUpper = "reference_upper.fa"
+    File referenceUpperIndex = "reference_upper.fa.fai"
   }
 }
 
@@ -373,7 +408,7 @@ task collectArtifactMetrics {
     Int minBaseq = 0
     String modules = "samtools/1.16.1 ffperase/1.0.0"
     Int jobMemory = 8
-    Int cores = 1
+    Int cores = 3
     Int timeout = 12
   }
 
@@ -387,7 +422,7 @@ task collectArtifactMetrics {
     minBaseq: "Minimum base quality of bases counted"
     modules: "Environment modules to load besides genomeModule"
     jobMemory: "Memory allocated for this job (GB); Java gets 2 GB less"
-    cores: "Number of cores allocated for this job"
+    cores: "Number of cores allocated for this job; the read stream feeds Picard, samtools depth and samtools stats at once"
     timeout: "Hours before the job is killed"
   }
 
@@ -400,8 +435,20 @@ task collectArtifactMetrics {
     ln -s "~{bam}" input.bam
     ln -s "~{bamIndex}" input.bam.bai
 
+    # One read of the chromosome feeds three consumers. samtools depth skips unmapped,
+    # secondary, QC-fail and duplicate reads, as the variant pileup does, so the median
+    # depth normalises the variant depths on the same terms.
+    mkfifo to_depth to_stats
+    samtools depth - < to_depth \
+      | awk -v OFS='\t' '{ count[$3]++ } END { for (d in count) print d, count[d] }' \
+      > "depth_~{chromosome}.hist" &
+    depth_job=$!
+    samtools stats - < to_stats | awk -v OFS='\t' '$1 == "IS" { print $2, $3 }' > "insert_~{chromosome}.hist" &
+    stats_job=$!
+
     # CollectSequencingArtifactMetrics reads its input once, so a stream works
     samtools view -h input.bam "~{chromosome}" \
+      | tee to_depth to_stats \
       | java -Xmx~{javaMemory}G -jar "$FFPERASE_ROOT/share/picard.jar" CollectSequencingArtifactMetrics \
           I=/dev/stdin \
           O="artifacts_~{chromosome}" \
@@ -409,6 +456,8 @@ task collectArtifactMetrics {
           MINIMUM_MAPPING_QUALITY=~{minMapq} \
           MINIMUM_QUALITY_SCORE=~{minBaseq} \
           VALIDATION_STRINGENCY=LENIENT
+    wait "${depth_job}"
+    wait "${stats_job}"
   >>>
 
   runtime {
@@ -421,6 +470,8 @@ task collectArtifactMetrics {
   output {
     File preAdapter = "artifacts_~{chromosome}.pre_adapter_detail_metrics"
     File baitBias = "artifacts_~{chromosome}.bait_bias_detail_metrics"
+    File depthHistogram = "depth_~{chromosome}.hist"
+    File insertHistogram = "insert_~{chromosome}.hist"
   }
 }
 
@@ -428,6 +479,8 @@ task mergeArtifactMetrics {
   input {
     Array[File] preAdapterParts
     Array[File] baitBiasParts
+    Array[File] depthParts
+    Array[File] insertParts
     String outputFileNamePrefix
     String modules = "ffperase/1.0.0"
     Int jobMemory = 4
@@ -438,6 +491,8 @@ task mergeArtifactMetrics {
   parameter_meta {
     preAdapterParts: "Per-chromosome pre-adapter detail metrics"
     baitBiasParts: "Per-chromosome bait-bias detail metrics"
+    depthParts: "Per-chromosome histograms of depth over covered positions"
+    insertParts: "Per-chromosome histograms of insert size (samtools stats IS)"
     outputFileNamePrefix: "Prefix for output file names"
     modules: "Environment modules to load"
     jobMemory: "Memory allocated for this job (GB)"
@@ -456,6 +511,38 @@ task mergeArtifactMetrics {
 
     mv pre_adapter_metrics.tsv "~{outputFileNamePrefix}_pre_adapter_metrics.tsv"
     mv bait_bias_metrics.tsv "~{outputFileNamePrefix}_bait_bias_metrics.tsv"
+
+    # Medians of the summed histograms; the depth is over covered positions only
+    python3 - "~{write_lines(depthParts)}" "~{write_lines(insertParts)}" <<'PYEOF'
+    import sys
+    from collections import Counter
+
+
+    def median(list_file):
+        counts = Counter()
+        with open(list_file) as parts:
+            for path in parts:
+                with open(path.strip()) as histogram:
+                    for line in histogram:
+                        value, n = line.split()
+                        counts[int(value)] += int(n)
+        half = sum(counts.values()) / 2
+        seen = 0
+        for value in sorted(counts):
+            seen += counts[value]
+            if seen >= half:
+                return value
+        sys.exit(f"no data in the histograms listed in {list_file}")
+
+
+    depth, insert = median(sys.argv[1]), median(sys.argv[2])
+    for name, value in (("depth", depth), ("insert", insert)):
+        with open(f"median_{name}.txt", "w") as out:
+            out.write(f"{value}\n")
+    print(f"median depth: {depth}, median insert size: {insert}", file=sys.stderr)
+    PYEOF
+    printf 'median_depth\tmedian_insert_size\n%s\t%s\n' "$(cat median_depth.txt)" "$(cat median_insert.txt)" \
+      > "~{outputFileNamePrefix}_bam_stats.tsv"
   >>>
 
   runtime {
@@ -468,6 +555,9 @@ task mergeArtifactMetrics {
   output {
     File preAdapterMetrics = "~{outputFileNamePrefix}_pre_adapter_metrics.tsv"
     File baitBiasMetrics = "~{outputFileNamePrefix}_bait_bias_metrics.tsv"
+    File bamStats = "~{outputFileNamePrefix}_bam_stats.tsv"
+    Int medianDepth = read_int("median_depth.txt")
+    Int medianInsertSize = read_int("median_insert.txt")
   }
 }
 
@@ -477,8 +567,8 @@ task pileup {
     File bamIndex
     File variants
     String mutationType
-    String refFasta
-    String genomeModule
+    File reference
+    File referenceIndex
     Int minMapq = 0
     Int minBaseq = 0
     Int minDepth = 0
@@ -493,8 +583,8 @@ task pileup {
     bamIndex: "Index of the tumour BAM"
     variants: "VCF chunk of one mutation type"
     mutationType: "snvs or indels"
-    refFasta: "Reference FASTA the BAM was aligned to, with its .fai"
-    genomeModule: "Modules providing the reference genome and its resource files"
+    reference: "Upper-case reference FASTA of the contigs carrying variants"
+    referenceIndex: "Index of the upper-case reference"
     minMapq: "Minimum mapping quality of reads in the pileup"
     minBaseq: "Minimum base quality of bases in the pileup"
     minDepth: "Minimum depth to assess a variant"
@@ -512,8 +602,10 @@ task pileup {
 
     ln -s "~{bam}" input.bam
     ln -s "~{bamIndex}" input.bam.bai
+    ln -s "~{reference}" reference.fa
+    ln -s "~{referenceIndex}" reference.fa.fai
 
-    annotate_w_pileup input.bam "~{refFasta}" "~{variants}" "pileup_~{chunkName}.txt" \
+    annotate_w_pileup input.bam reference.fa "~{variants}" "pileup_~{chunkName}.txt" \
       --mapq ~{minMapq} \
       --baseq ~{minBaseq} \
       --depth ~{minDepth} \
@@ -524,7 +616,7 @@ task pileup {
     memory: "~{jobMemory} GB"
     cpu: "~{cores}"
     timeout: "~{timeout}"
-    modules: "~{modules} ~{genomeModule}"
+    modules: "~{modules}"
   }
 
   output {
@@ -541,8 +633,8 @@ task annotateVariants {
     Int medianInsert
     String mutationType
     String outputFileNamePrefix
-    String refFasta
-    String genomeModule
+    File reference
+    File referenceIndex
     String modules = "ffperase/1.0.0"
     Int jobMemory = 16
     Int cores = 1
@@ -557,9 +649,9 @@ task annotateVariants {
     medianInsert: "Median insert size of the tumour BAM"
     mutationType: "snvs or indels"
     outputFileNamePrefix: "Prefix for output file names"
-    refFasta: "Reference FASTA, with its .fai"
-    genomeModule: "Modules providing the reference genome and its resource files"
-    modules: "Environment modules to load besides genomeModule"
+    reference: "Upper-case reference FASTA of the contigs carrying variants"
+    referenceIndex: "Index of the upper-case reference"
+    modules: "Environment modules to load"
     jobMemory: "Memory allocated for this job (GB)"
     cores: "Number of cores allocated for this job"
     timeout: "Hours before the job is killed"
@@ -567,6 +659,9 @@ task annotateVariants {
 
   command <<<
     set -euo pipefail
+
+    ln -s "~{reference}" reference.fa
+    ln -s "~{referenceIndex}" reference.fa.fai
 
     # Depth and insert size are normalised with a logarithm in this base
     if [ ~{coverage} -le 1 ] || [ ~{medianInsert} -le 1 ]; then
@@ -585,7 +680,7 @@ task annotateVariants {
       --pileup pileup.txt \
       --picard_preadapter "~{preAdapterMetrics}" \
       --picard_baitbias "~{baitBiasMetrics}" \
-      --reference "~{refFasta}" \
+      --reference reference.fa \
       --coverage ~{coverage} \
       --median_insert ~{medianInsert} \
       --mutation_type ~{mutationType} \
@@ -598,7 +693,7 @@ task annotateVariants {
     memory: "~{jobMemory} GB"
     cpu: "~{cores}"
     timeout: "~{timeout}"
-    modules: "~{modules} ~{genomeModule}"
+    modules: "~{modules}"
   }
 
   output {

@@ -26,13 +26,15 @@ This section lists command(s) run by ffperase workflow
     fi
 
     # Classify by REF and the first ALT, the allele the pileup looks at
-    python3 - "~{vcf}" "~{mutationTypes}" "~{chunkSize}" "~{passOnly}" requested.txt <<'PYEOF'
+    python3 - "~{vcf}" "~{mutationTypes}" "~{chunkSize}" "~{passOnly}" requested.txt "~{refFasta}.fai" <<'PYEOF'
     import gzip
     import sys
 
     vcf_path, types, chunk_size, pass_only = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4] == "true"
     with open(sys.argv[5]) as requested:
         keep_chromosomes = {line.strip() for line in requested if line.strip()}
+    with open(sys.argv[6]) as fai:
+        reference_contigs = [line.split("\t", 1)[0] for line in fai]
     wanted = {"snvs", "indels"} if types == "both" else {types}
     opener = gzip.open if vcf_path.endswith(".gz") else open
     header = []
@@ -68,8 +70,26 @@ This section lists command(s) run by ffperase workflow
         with open(f"{kind}.count", "w") as count:
             count.write(f"{len(records)}\n")
         print(f"{kind}: {len(records)}", file=sys.stderr)
+
+    # Contigs carrying the variants kept, in reference order
+    used = {line.split("\t", 1)[0] for kind, records in kept.items() if kind in wanted for line in records}
+    unknown = used.difference(reference_contigs)
+    if unknown:
+        sys.exit(f"variants on contigs not in the reference: {' '.join(sorted(unknown))}")
+    with open("variant_contigs.txt", "w") as contigs:
+        contigs.writelines(f"{name}\n" for name in reference_contigs if name in used)
     print(f"skipped by chromosome: {skipped['chromosome']}, by FILTER: {skipped['filtered']}, other records: {skipped['other']}", file=sys.stderr)
     PYEOF
+
+    # The reference may be soft-masked, but the feature scripts compare its bases with
+    # upper-case alleles and Picard's upper-case contexts, so they get an upper-case copy
+    if [ -s variant_contigs.txt ]; then
+      xargs -a variant_contigs.txt -d '\n' samtools faidx "~{refFasta}" \
+        | awk '/^>/ { print; next } { print toupper($0) }' > reference_upper.fa
+      samtools faidx reference_upper.fa
+    else
+      touch reference_upper.fa reference_upper.fa.fai
+    fi
 ```
 ```
     set -euo pipefail
@@ -78,8 +98,20 @@ This section lists command(s) run by ffperase workflow
     ln -s "~{bam}" input.bam
     ln -s "~{bamIndex}" input.bam.bai
 
+    # One read of the chromosome feeds three consumers. samtools depth skips unmapped,
+    # secondary, QC-fail and duplicate reads, as the variant pileup does, so the median
+    # depth normalises the variant depths on the same terms.
+    mkfifo to_depth to_stats
+    samtools depth - < to_depth \
+      | awk -v OFS='\t' '{ count[$3]++ } END { for (d in count) print d, count[d] }' \
+      > "depth_~{chromosome}.hist" &
+    depth_job=$!
+    samtools stats - < to_stats | awk -v OFS='\t' '$1 == "IS" { print $2, $3 }' > "insert_~{chromosome}.hist" &
+    stats_job=$!
+
     # CollectSequencingArtifactMetrics reads its input once, so a stream works
     samtools view -h input.bam "~{chromosome}" \
+      | tee to_depth to_stats \
       | java -Xmx~{javaMemory}G -jar "$FFPERASE_ROOT/share/picard.jar" CollectSequencingArtifactMetrics \
           I=/dev/stdin \
           O="artifacts_~{chromosome}" \
@@ -87,6 +119,8 @@ This section lists command(s) run by ffperase workflow
           MINIMUM_MAPPING_QUALITY=~{minMapq} \
           MINIMUM_QUALITY_SCORE=~{minBaseq} \
           VALIDATION_STRINGENCY=LENIENT
+    wait "${depth_job}"
+    wait "${stats_job}"
 ```
 ```
     set -euo pipefail
@@ -99,14 +133,48 @@ This section lists command(s) run by ffperase workflow
 
     mv pre_adapter_metrics.tsv "~{outputFileNamePrefix}_pre_adapter_metrics.tsv"
     mv bait_bias_metrics.tsv "~{outputFileNamePrefix}_bait_bias_metrics.tsv"
+
+    # Medians of the summed histograms; the depth is over covered positions only
+    python3 - "~{write_lines(depthParts)}" "~{write_lines(insertParts)}" <<'PYEOF'
+    import sys
+    from collections import Counter
+
+
+    def median(list_file):
+        counts = Counter()
+        with open(list_file) as parts:
+            for path in parts:
+                with open(path.strip()) as histogram:
+                    for line in histogram:
+                        value, n = line.split()
+                        counts[int(value)] += int(n)
+        half = sum(counts.values()) / 2
+        seen = 0
+        for value in sorted(counts):
+            seen += counts[value]
+            if seen >= half:
+                return value
+        sys.exit(f"no data in the histograms listed in {list_file}")
+
+
+    depth, insert = median(sys.argv[1]), median(sys.argv[2])
+    for name, value in (("depth", depth), ("insert", insert)):
+        with open(f"median_{name}.txt", "w") as out:
+            out.write(f"{value}\n")
+    print(f"median depth: {depth}, median insert size: {insert}", file=sys.stderr)
+    PYEOF
+    printf 'median_depth\tmedian_insert_size\n%s\t%s\n' "$(cat median_depth.txt)" "$(cat median_insert.txt)" \
+      > "~{outputFileNamePrefix}_bam_stats.tsv"
 ```
 ```
     set -euo pipefail
 
     ln -s "~{bam}" input.bam
     ln -s "~{bamIndex}" input.bam.bai
+    ln -s "~{reference}" reference.fa
+    ln -s "~{referenceIndex}" reference.fa.fai
 
-    annotate_w_pileup input.bam "~{refFasta}" "~{variants}" "pileup_~{chunkName}.txt" \
+    annotate_w_pileup input.bam reference.fa "~{variants}" "pileup_~{chunkName}.txt" \
       --mapq ~{minMapq} \
       --baseq ~{minBaseq} \
       --depth ~{minDepth} \
@@ -114,6 +182,9 @@ This section lists command(s) run by ffperase workflow
 ```
 ```
     set -euo pipefail
+
+    ln -s "~{reference}" reference.fa
+    ln -s "~{referenceIndex}" reference.fa.fai
 
     # Depth and insert size are normalised with a logarithm in this base
     if [ ~{coverage} -le 1 ] || [ ~{medianInsert} -le 1 ]; then
@@ -132,7 +203,7 @@ This section lists command(s) run by ffperase workflow
       --pileup pileup.txt \
       --picard_preadapter "~{preAdapterMetrics}" \
       --picard_baitbias "~{baitBiasMetrics}" \
-      --reference "~{refFasta}" \
+      --reference reference.fa \
       --coverage ~{coverage} \
       --median_insert ~{medianInsert} \
       --mutation_type ~{mutationType} \
