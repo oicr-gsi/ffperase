@@ -23,3 +23,8 @@ for table in *_classified.tsv; do
     awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) if ($i == "ARTIFACT_predicts") col = i; next }
                 { print $col }' "${table}" | sort | uniq -c
 done
+
+for vcf in *.vcf.gz; do
+    [ -e "${vcf}" ] || continue
+    echo "## ${vcf} $(zcat "${vcf}" | grep -vc '^#') records, $(zcat "${vcf}" | grep -v '^#' | awk -F'\t' '$7 ~ /FFPE_ARTIFACT/' | wc -l) FFPE_ARTIFACT"
+done

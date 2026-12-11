@@ -3,9 +3,9 @@ version 1.0
 # Classifies somatic SNVs and indels from an FFPE tumour as real or FFPE artifact with
 # FFPErase (papaemmelab/nf-ffperase), rewritten as WDL tasks around the upstream scripts.
 # Paths are rooted at environment variables set by the modules each task loads:
-# HG38_ROOT (hg38) for the reference, HG38_FFPERASE_ROOT (hg38-ffperase) for the
-# chromosome bed and cytobands, FFPERASE_ROOT (ffperase) for the scripts and picard.jar,
-# FFPERASE_MODELS_ROOT (ffperase-models) for the trained models.
+# HG38_ROOT (hg38) or WISP_GENOME_FASTA (wisp) for the reference, HG38_FFPERASE_ROOT
+# (hg38-ffperase) for the chromosome bed and cytobands, FFPERASE_ROOT (ffperase) for the
+# scripts and picard.jar, FFPERASE_MODELS_ROOT (ffperase-models) for the trained models.
 
 struct GenomeResources {
   String genomeModule
@@ -18,21 +18,26 @@ workflow ffperase {
   input {
     File bam
     File bamIndex
-    File vcf
+    File? vcf
+    File? wispPrimaryTarball
     String outputFileNamePrefix
     Int? coverage
     Int? medianInsert
+    Float? artifactThreshold
     String mutationTypes = "both"
     Boolean passOnly = true
     Boolean doPlots = true
     Array[String] chromosomes = []
     String reference = "hg38"
+    String? outputDirectory
   }
 
   parameter_meta {
-    bam: "Tumour BAM the variants were called from"
-    bamIndex: "Index of the tumour BAM"
-    vcf: "Somatic variant calls for the tumour, plain or gzipped VCF (e.g. Mutect2 filtered calls)"
+    bam: "Tumour alignments the variants were called from, BAM or CRAM"
+    bamIndex: "Index of the tumour alignments (.bai or .crai)"
+    vcf: "Somatic variant calls for the tumour, plain or gzipped VCF (e.g. Mutect2 filtered calls). Give this or wispPrimaryTarball"
+    wispPrimaryTarball: "Primary-stage output of the wisp workflow. Its PURPLE somatic VCF is classified, and a copy of the tarball is written with FFPE_ARTIFACT added to the FILTER column of its somatic VCFs. Give this or vcf"
+    artifactThreshold: "Artifact probability from which a variant is flagged FFPE_ARTIFACT in the VCF outputs. Default: the model's own call (ARTIFACT_predicts)"
     coverage: "Median depth of the tumour BAM, used to normalise read depth. Default: measured from the BAM over the chromosomes analysed"
     medianInsert: "Median insert size of the tumour BAM, used to normalise insert sizes. Default: measured from the BAM over the chromosomes analysed"
     outputFileNamePrefix: "Prefix for output file names"
@@ -40,13 +45,20 @@ workflow ffperase {
     passOnly: "Classify only variants whose FILTER is PASS or '.'"
     doPlots: "Draw the classification summary and circos plots"
     chromosomes: "Restrict the artifact metrics and the variants to these chromosomes, for a test on part of the genome. Empty means chr1-22, X and Y"
-    reference: "Reference genome build; only hg38 is configured"
+    reference: "Reference the alignments were made against: hg38 (hg38_random.fa) or grch38-wisp (the genome of the wisp module). Checked against the alignment header before any work"
+    outputDirectory: "Directory to copy the workflow outputs into, for engines without final_workflow_outputs_dir. Nothing is copied when unset"
   }
 
   Map[String, GenomeResources] genomeResources = {
     "hg38": {
       "genomeModule": "hg38/p12 hg38-ffperase/1.0.0",
       "refFasta": "$HG38_ROOT/hg38_random.fa",
+      "chromBed": "$HG38_FFPERASE_ROOT/hg38.primary.bed",
+      "cytoBand": "$HG38_FFPERASE_ROOT/cytoBand.txt"
+    },
+    "grch38-wisp": {
+      "genomeModule": "wisp/3.0.0 hg38-ffperase/1.0.0",
+      "refFasta": "$WISP_GENOME_FASTA",
       "chromBed": "$HG38_FFPERASE_ROOT/hg38.primary.bed",
       "cytoBand": "$HG38_FFPERASE_ROOT/cytoBand.txt"
     }
@@ -58,7 +70,9 @@ workflow ffperase {
 
   call prepareInputs {
     input:
+      bam = bam,
       vcf = vcf,
+      wispPrimaryTarball = wispPrimaryTarball,
       mutationTypes = mutationTypes,
       passOnly = passOnly,
       chromosomes = chromosomes,
@@ -98,8 +112,8 @@ workflow ffperase {
           bamIndex = bamIndex,
           variants = chunk,
           mutationType = "snvs",
-          reference = prepareInputs.referenceUpper,
-          referenceIndex = prepareInputs.referenceUpperIndex
+          refFasta = genome.refFasta,
+          genomeModule = genome.genomeModule
       }
     }
 
@@ -145,8 +159,8 @@ workflow ffperase {
           bamIndex = bamIndex,
           variants = chunk,
           mutationType = "indels",
-          reference = prepareInputs.referenceUpper,
-          referenceIndex = prepareInputs.referenceUpperIndex
+          refFasta = genome.refFasta,
+          genomeModule = genome.genomeModule
       }
     }
 
@@ -184,6 +198,48 @@ workflow ffperase {
     }
   }
 
+  call annotateVcf {
+    input:
+      sourceVcf = prepareInputs.sourceVcf,
+      snvClassified = classifySnvs.classified,
+      indelClassified = classifyIndels.classified,
+      artifactThreshold = artifactThreshold,
+      outputFileNamePrefix = outputFileNamePrefix
+  }
+
+  if (defined(wispPrimaryTarball)) {
+    call repackWispPrimary {
+      input:
+        tarball = select_first([wispPrimaryTarball]),
+        annotations = annotateVcf.annotations,
+        annotationsIndex = annotateVcf.annotationsIndex,
+        annotationsHeader = annotateVcf.annotationsHeader,
+        outputFileNamePrefix = outputFileNamePrefix
+    }
+  }
+
+  if (defined(outputDirectory)) {
+    call copyOutputs {
+      input:
+        files = select_all([
+          mergeArtifactMetrics.preAdapterMetrics,
+          mergeArtifactMetrics.baitBiasMetrics,
+          mergeArtifactMetrics.bamStats,
+          annotateVcf.annotatedVcf,
+          annotateVcf.annotatedVcfIndex,
+          classifySnvs.classified,
+          classifyIndels.classified,
+          plotSnvs.distributionPlot,
+          plotSnvs.circosPlot,
+          plotIndels.distributionPlot,
+          plotIndels.circosPlot,
+          repackWispPrimary.repackedTarball,
+          repackWispPrimary.siteReport
+        ]),
+        outputDirectory = select_first([outputDirectory])
+    }
+  }
+
   output {
     File preAdapterMetrics = mergeArtifactMetrics.preAdapterMetrics
     File baitBiasMetrics = mergeArtifactMetrics.baitBiasMetrics
@@ -194,13 +250,25 @@ workflow ffperase {
     File? snvCircosPlot = plotSnvs.circosPlot
     File? indelDistributionPlot = plotIndels.distributionPlot
     File? indelCircosPlot = plotIndels.circosPlot
+    File annotatedVcf = annotateVcf.annotatedVcf
+    File annotatedVcfIndex = annotateVcf.annotatedVcfIndex
+    File? wispPrimaryFlagged = repackWispPrimary.repackedTarball
+    File? wispSiteReport = repackWispPrimary.siteReport
   }
 
   meta {
     author: "Gavin Peng"
     email: "gpeng@oicr.on.ca"
-    description: "Classifies somatic SNVs and indels called on an FFPE tumour as real or FFPE artifact with [FFPErase](https://github.com/papaemmelab/nf-ffperase). For each variant, a pileup of the tumour BAM gives the allele fraction, base and mapping qualities, strand bias, insert size and read position of the supporting reads. Picard CollectSequencingArtifactMetrics, run per chromosome and merged, gives the genome-wide pre-adapter and bait-bias error rates for each base change and trinucleotide context. Median depth and insert size, which normalise the per-variant values, are measured from the same per-chromosome read stream unless given as inputs. A random-forest model trained by the FFPErase authors (one for SNVs, one for indels) then scores every variant; ARTIFACT_predicts is True for a predicted artifact and ARTIFACT_raw_predicts is the artifact probability.\n\nThe Nextflow pipeline is not used: each of its processes is a WDL task here, running the upstream scripts unchanged. The reference is soft-masked, so the pileup and the features read an upper-case copy of the contigs carrying variants. Variants are classified by REF and first ALT allele: SNVs where both are one base, indels where their lengths differ; other records are skipped.\n\nFFPErase is free for academic research and noncommercial use only; see its license.\n\n## Resources\n\n* `ffperase/1.0.0` sets `FFPERASE_ROOT`: the upstream scripts and binaries in `bin/`, Picard 2.25.6 in `share/`, with Python 3.9 and scikit-learn 0.24.1, which the models need.\n* `ffperase-models/20250423` sets `FFPERASE_MODELS_ROOT`: `model.snvs.joblib` and `model.indels.joblib`.\n* `ffperase-report/1.0.0`: pyCirclize in a Python environment of its own, which cannot be loaded together with `ffperase`; the plot template comes from `ffperase`.\n* `hg38-ffperase/1.0.0` sets `HG38_FFPERASE_ROOT`: `hg38.primary.bed` (chr1-22, X, Y) and the UCSC `cytoBand.txt`.\n* `hg38/p12` sets `HG38_ROOT`: the reference FASTA with its `.fai` and `.dict`."
+    description: "Classifies somatic SNVs and indels called on an FFPE tumour as real or FFPE artifact with [FFPErase](https://github.com/papaemmelab/nf-ffperase). For each variant, a pileup of the tumour BAM gives the allele fraction, base and mapping qualities, strand bias, insert size and read position of the supporting reads. Picard CollectSequencingArtifactMetrics, run per chromosome and merged, gives the genome-wide pre-adapter and bait-bias error rates for each base change and trinucleotide context. Median depth and insert size, which normalise the per-variant values, are measured from the same per-chromosome read stream unless given as inputs. A random-forest model trained by the FFPErase authors (one for SNVs, one for indels) then scores every variant; ARTIFACT_predicts is True for a predicted artifact and ARTIFACT_raw_predicts is the artifact probability.\n\nThe Nextflow pipeline is not used: each of its processes is a WDL task here, running the upstream scripts unchanged. The alignments may be BAM or CRAM, and are checked against the chosen reference before any work. The reference may be soft-masked, so the features read an upper-case copy of the contigs carrying variants. Variants are classified by REF and first ALT allele: SNVs where both are one base, indels where their lengths differ; other records are skipped.\n\nThe calls are also written into a copy of the classified VCF: FFPE_PROB and FFPE_ARTIFACT in INFO, and FFPE_ARTIFACT added to FILTER for predicted artifacts, with no record removed. Given a wisp primary-stage tarball instead of a VCF, the workflow classifies its PURPLE somatic variants and writes a copy of the tarball whose somatic VCFs carry the same FILTER flag. A wisp PE run on that copy measures only the sites still PASS, so FFPE artifacts are left out without any change to wisp.\n\nFFPErase is free for academic research and noncommercial use only; see its license.\n\n## Resources\n\n* `ffperase/1.0.0` sets `FFPERASE_ROOT`: the upstream scripts and binaries in `bin/`, Picard 2.25.6 in `share/`, with Python 3.9 and scikit-learn 0.24.1, which the models need.\n* `ffperase-models/20250423` sets `FFPERASE_MODELS_ROOT`: `model.snvs.joblib` and `model.indels.joblib`.\n* `ffperase-report/1.0.0`: pyCirclize in a Python environment of its own, which cannot be loaded together with `ffperase`; the plot template comes from `ffperase`.\n* `hg38-ffperase/1.0.0` sets `HG38_FFPERASE_ROOT`: `hg38.primary.bed` (chr1-22, X, Y) and the UCSC `cytoBand.txt`.\n* `hg38/p12` sets `HG38_ROOT`: the reference FASTA with its `.fai` and `.dict`.\n* `wisp/3.0.0` sets `WISP_GENOME_FASTA`, the genome used with `reference` grch38-wisp.\n* `bcftools/1.9` and `tabix/1.9` write the annotated VCFs."
     dependencies: [
+      {
+        name: "bcftools/1.9",
+        url: "https://github.com/samtools/bcftools"
+      },
+      {
+        name: "tabix/1.9",
+        url: "https://github.com/samtools/htslib"
+      },
       {
         name: "ffperase/1.0.0",
         url: "https://github.com/papaemmelab/nf-ffperase"
@@ -254,6 +322,22 @@ workflow ffperase {
       indelCircosPlot: {
         description: "Circos plot of indel allele fractions, real and artifact",
         vidarr_label: "indelCircosPlot"
+      },
+      annotatedVcf: {
+        description: "The classified VCF with FFPE_PROB and FFPE_ARTIFACT in INFO for every scored variant, and FFPE_ARTIFACT added to FILTER for predicted artifacts. No record is removed",
+        vidarr_label: "annotatedVcf"
+      },
+      annotatedVcfIndex: {
+        description: "Tabix index of annotatedVcf",
+        vidarr_label: "annotatedVcfIndex"
+      },
+      wispPrimaryFlagged: {
+        description: "Copy of the wisp primary-stage tarball whose PURPLE somatic VCFs carry FFPE_ARTIFACT in FILTER, for a wisp PE run that leaves predicted artifacts out",
+        vidarr_label: "wispPrimaryFlagged"
+      },
+      wispSiteReport: {
+        description: "Per somatic VCF in the wisp tarball: records, PASS records before and after flagging, and records newly flagged FFPE_ARTIFACT",
+        vidarr_label: "wispSiteReport"
       }
     }
   }
@@ -261,7 +345,9 @@ workflow ffperase {
 
 task prepareInputs {
   input {
-    File vcf
+    File bam
+    File? vcf
+    File? wispPrimaryTarball
     String mutationTypes
     Boolean passOnly
     Array[String] chromosomes
@@ -269,20 +355,22 @@ task prepareInputs {
     String chromBed
     String refFasta
     String genomeModule
-    String modules = "samtools/1.16.1 ffperase/1.0.0"
+    String modules = "samtools/1.16.1 tabix/1.9 ffperase/1.0.0"
     Int jobMemory = 4
     Int cores = 1
     Int timeout = 4
   }
 
   parameter_meta {
+    bam: "Tumour alignments, BAM or CRAM; only the header is read, to check the reference"
     vcf: "Somatic variant calls, plain or gzipped VCF"
+    wispPrimaryTarball: "wisp primary-stage tarball, whose PURPLE somatic VCF is used when vcf is not given"
     mutationTypes: "Variants to keep: snvs, indels or both"
     passOnly: "Keep only variants whose FILTER is PASS or '.'"
     chromosomes: "Chromosomes to keep; empty for all those in chromBed"
     chunkSize: "Variants per pileup job"
     chromBed: "Chromosomes to collect artifact metrics on, one per line"
-    refFasta: "Reference FASTA, with its .fai; an upper-case copy of the contigs carrying variants is made from it"
+    refFasta: "Reference FASTA the alignments were made against, with its .fai and, for the full check, its .dict; an upper-case copy of the contigs carrying variants is made from it"
     genomeModule: "Modules providing the reference genome and its resource files"
     modules: "Environment modules to load besides genomeModule"
     jobMemory: "Memory allocated for this job (GB)"
@@ -312,8 +400,81 @@ task prepareInputs {
       cp all_chromosomes.txt chromosomes.txt
     fi
 
+    # The variants come from vcf, or from the PURPLE somatic VCF in a wisp tarball
+    vcf="~{vcf}"
+    tarball="~{wispPrimaryTarball}"
+    if [ -n "${vcf}" ] && [ -n "${tarball}" ]; then
+      echo "Give vcf or wispPrimaryTarball, not both" >&2
+      exit 1
+    elif [ -n "${tarball}" ]; then
+      mkdir wisp
+      tar --no-same-owner --no-same-permissions -m -xzf "${tarball}" -C wisp \
+        --wildcards '*/purple/*.purple.somatic.vcf.gz'
+      mapfile -t found < <(find wisp -name '*.purple.somatic.vcf.gz' | sort)
+      if [ "${#found[@]}" -ne 1 ]; then
+        echo "Expected one *.purple.somatic.vcf.gz in ${tarball}, found ${#found[@]}" >&2
+        exit 1
+      fi
+      vcf="${found[0]}"
+    elif [ -z "${vcf}" ]; then
+      echo "Give vcf or wispPrimaryTarball" >&2
+      exit 1
+    fi
+    # bgzipped copy, for the classification and for the annotated output
+    if gzip -t "${vcf}" 2> /dev/null; then
+      zcat "${vcf}" | bgzip -c > source.vcf.gz
+    else
+      bgzip -c "${vcf}" > source.vcf.gz
+    fi
+
+    # The alignments must have been made against this reference: same lengths for the
+    # chromosomes analysed, and the same sequence checksums where both sides carry them.
+    # A CRAM decoded against another reference fails or, worse, reads wrong bases.
+    samtools view -H "~{bam}" | grep '^@SQ' > alignment_contigs.txt
+    reference_dict="~{refFasta}"
+    reference_dict="${reference_dict%.*}.dict"
+    [ -f "${reference_dict}" ] || reference_dict="~{refFasta}.dict"
+    [ -f "${reference_dict}" ] || reference_dict=/dev/null
+    python3 - alignment_contigs.txt "~{refFasta}.fai" "${reference_dict}" chromosomes.txt <<'PYEOF'
+    import sys
+
+
+    def tags(line):
+        return dict(field.split(":", 1) for field in line.rstrip("\n").split("\t")[1:] if ":" in field)
+
+
+    alignment = {}
+    with open(sys.argv[1]) as sq:
+        for line in sq:
+            t = tags(line)
+            alignment[t["SN"]] = t
+    with open(sys.argv[2]) as fai:
+        lengths = {line.split("\t")[0]: line.split("\t")[1] for line in fai}
+    checksums = {}
+    with open(sys.argv[3]) as dictionary:
+        for line in dictionary:
+            if line.startswith("@SQ"):
+                t = tags(line)
+                if "M5" in t:
+                    checksums[t["SN"]] = t["M5"]
+    problems = []
+    with open(sys.argv[4]) as chromosomes:
+        for name in (line.strip() for line in chromosomes if line.strip()):
+            if name not in alignment:
+                problems.append(f"{name} is not in the alignment header")
+            elif name not in lengths:
+                problems.append(f"{name} is not in the reference")
+            elif alignment[name].get("LN") != lengths[name]:
+                problems.append(f"{name} is {alignment[name].get('LN')} bp in the alignments but {lengths[name]} bp in the reference")
+            elif "M5" in alignment[name] and name in checksums and alignment[name]["M5"] != checksums[name]:
+                problems.append(f"{name} has a different sequence checksum in the alignments and the reference")
+    if problems:
+        sys.exit("The alignments do not match the reference:\n  " + "\n  ".join(problems))
+    print(f"alignments match the reference ({'lengths and checksums' if checksums else 'lengths'})", file=sys.stderr)
+    PYEOF
+
     # Classify by REF and the first ALT, the allele the pileup looks at
-    python3 - "~{vcf}" "~{mutationTypes}" "~{chunkSize}" "~{passOnly}" requested.txt "~{refFasta}.fai" <<'PYEOF'
+    python3 - source.vcf.gz "~{mutationTypes}" "~{chunkSize}" "~{passOnly}" requested.txt "~{refFasta}.fai" <<'PYEOF'
     import gzip
     import sys
 
@@ -323,7 +484,7 @@ task prepareInputs {
     with open(sys.argv[6]) as fai:
         reference_contigs = [line.split("\t", 1)[0] for line in fai]
     wanted = {"snvs", "indels"} if types == "both" else {types}
-    opener = gzip.open if vcf_path.endswith(".gz") else open
+    opener = gzip.open
     header = []
     kept = {"snvs": [], "indels": []}
     skipped = {"filtered": 0, "other": 0, "chromosome": 0}
@@ -394,6 +555,7 @@ task prepareInputs {
     Int indelCount = read_int("indels.count")
     File referenceUpper = "reference_upper.fa"
     File referenceUpperIndex = "reference_upper.fa.fai"
+    File sourceVcf = "source.vcf.gz"
   }
 }
 
@@ -413,10 +575,10 @@ task collectArtifactMetrics {
   }
 
   parameter_meta {
-    bam: "Tumour BAM"
-    bamIndex: "Index of the tumour BAM"
+    bam: "Tumour alignments, BAM or CRAM"
+    bamIndex: "Index of the tumour alignments"
     chromosome: "Chromosome to collect metrics on"
-    refFasta: "Reference FASTA the BAM was aligned to, with its .fai and .dict"
+    refFasta: "Reference FASTA the alignments were made against, with its .fai and .dict"
     genomeModule: "Modules providing the reference genome and its resource files"
     minMapq: "Minimum mapping quality of reads counted"
     minBaseq: "Minimum base quality of bases counted"
@@ -431,9 +593,11 @@ task collectArtifactMetrics {
   command <<<
     set -euo pipefail
 
-    # Index beside the BAM, whatever the inputs were localized as
-    ln -s "~{bam}" input.bam
-    ln -s "~{bamIndex}" input.bam.bai
+    # Index beside the alignments, named as the tools look for it
+    case "~{bam}" in
+      *.cram) ln -s "~{bam}" input.cram; ln -s "~{bamIndex}" input.cram.crai; alignments=input.cram ;;
+      *) ln -s "~{bam}" input.bam; ln -s "~{bamIndex}" input.bam.bai; alignments=input.bam ;;
+    esac
 
     # One read of the chromosome feeds three consumers. samtools depth skips unmapped,
     # secondary, QC-fail and duplicate reads, as the variant pileup does, so the median
@@ -447,7 +611,7 @@ task collectArtifactMetrics {
     stats_job=$!
 
     # CollectSequencingArtifactMetrics reads its input once, so a stream works
-    samtools view -h input.bam "~{chromosome}" \
+    samtools view -h -T "~{refFasta}" "${alignments}" "~{chromosome}" \
       | tee to_depth to_stats \
       | java -Xmx~{javaMemory}G -jar "$FFPERASE_ROOT/share/picard.jar" CollectSequencingArtifactMetrics \
           I=/dev/stdin \
@@ -567,8 +731,8 @@ task pileup {
     File bamIndex
     File variants
     String mutationType
-    File reference
-    File referenceIndex
+    String refFasta
+    String genomeModule
     Int minMapq = 0
     Int minBaseq = 0
     Int minDepth = 0
@@ -579,12 +743,12 @@ task pileup {
   }
 
   parameter_meta {
-    bam: "Tumour BAM"
-    bamIndex: "Index of the tumour BAM"
+    bam: "Tumour alignments, BAM or CRAM"
+    bamIndex: "Index of the tumour alignments"
     variants: "VCF chunk of one mutation type"
     mutationType: "snvs or indels"
-    reference: "Upper-case reference FASTA of the contigs carrying variants"
-    referenceIndex: "Index of the upper-case reference"
+    refFasta: "Reference FASTA the alignments were made against; decodes a CRAM, including mates on other contigs"
+    genomeModule: "Modules providing the reference genome"
     minMapq: "Minimum mapping quality of reads in the pileup"
     minBaseq: "Minimum base quality of bases in the pileup"
     minDepth: "Minimum depth to assess a variant"
@@ -600,12 +764,13 @@ task pileup {
   command <<<
     set -euo pipefail
 
-    ln -s "~{bam}" input.bam
-    ln -s "~{bamIndex}" input.bam.bai
-    ln -s "~{reference}" reference.fa
-    ln -s "~{referenceIndex}" reference.fa.fai
+    # Index beside the alignments, named as the tools look for it
+    case "~{bam}" in
+      *.cram) ln -s "~{bam}" input.cram; ln -s "~{bamIndex}" input.cram.crai; alignments=input.cram ;;
+      *) ln -s "~{bam}" input.bam; ln -s "~{bamIndex}" input.bam.bai; alignments=input.bam ;;
+    esac
 
-    annotate_w_pileup input.bam reference.fa "~{variants}" "pileup_~{chunkName}.txt" \
+    annotate_w_pileup "${alignments}" "~{refFasta}" "~{variants}" "pileup_~{chunkName}.txt" \
       --mapq ~{minMapq} \
       --baseq ~{minBaseq} \
       --depth ~{minDepth} \
@@ -616,7 +781,7 @@ task pileup {
     memory: "~{jobMemory} GB"
     cpu: "~{cores}"
     timeout: "~{timeout}"
-    modules: "~{modules}"
+    modules: "~{modules} ~{genomeModule}"
   }
 
   output {
@@ -815,5 +980,195 @@ task plotReport {
   output {
     File? distributionPlot = "~{outputFileNamePrefix}_~{mutationType}_distributions.png"
     File? circosPlot = "~{outputFileNamePrefix}_~{mutationType}_circos.png"
+  }
+}
+
+task annotateVcf {
+  input {
+    File sourceVcf
+    File? snvClassified
+    File? indelClassified
+    Float? artifactThreshold
+    String outputFileNamePrefix
+    String modules = "bcftools/1.9 tabix/1.9"
+    Int jobMemory = 4
+    Int cores = 1
+    Int timeout = 2
+  }
+
+  parameter_meta {
+    sourceVcf: "The VCF that was classified, bgzipped"
+    snvClassified: "Classified SNVs, when SNVs were classified"
+    indelClassified: "Classified indels, when indels were classified"
+    artifactThreshold: "Artifact probability from which a variant is flagged; default: the model's call"
+    outputFileNamePrefix: "Prefix for output file names"
+    modules: "Environment modules to load"
+    jobMemory: "Memory allocated for this job (GB)"
+    cores: "Number of cores allocated for this job"
+    timeout: "Hours before the job is killed"
+  }
+
+  command <<<
+    set -euo pipefail
+
+    # One row per scored variant: CHROM POS REF ALT probability call(1 artifact, 0 real)
+    : > annotations.tsv
+    for table in ~{snvClassified} ~{indelClassified}; do
+      awk -F'\t' -v OFS='\t' -v threshold="~{artifactThreshold}" '
+        NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; next }
+        {
+          probability = $col["ARTIFACT_raw_predicts"]
+          if (threshold != "") call = (probability + 0 >= threshold + 0) ? 1 : 0
+          else call = ($col["ARTIFACT_predicts"] == "True") ? 1 : 0
+          print $col["CHR"], $col["START"], $col["REF"], $col["ALT"], probability, call
+        }' "${table}" >> annotations.tsv
+    done
+    sort -k1,1 -k2,2n -k3,3 -k4,4 -u annotations.tsv | bgzip -c > annotations.tsv.gz
+    tabix -f -s 1 -b 2 -e 2 annotations.tsv.gz
+
+    cat > annotations.hdr <<'HDREOF'
+    ##INFO=<ID=FFPE_PROB,Number=1,Type=Float,Description="FFPErase probability that the variant is an FFPE artifact">
+    ##INFO=<ID=FFPE_ARTIFACT,Number=1,Type=Integer,Description="FFPErase call: 1 for an FFPE artifact, 0 for real">
+    HDREOF
+
+    # Flag, never drop: FFPE_ARTIFACT joins whatever FILTER a record already has
+    out="~{outputFileNamePrefix}_ffperase.vcf.gz"
+    bcftools annotate -a annotations.tsv.gz -h annotations.hdr \
+        -c CHROM,POS,REF,ALT,INFO/FFPE_PROB,INFO/FFPE_ARTIFACT -Ou "~{sourceVcf}" \
+      | bcftools filter -m + -s FFPE_ARTIFACT -e 'INFO/FFPE_ARTIFACT=1' -Oz -o "${out}"
+    tabix -f -p vcf "${out}"
+
+    scored=$(bcftools view -H -i 'INFO/FFPE_ARTIFACT>=0' "${out}" | wc -l)
+    flagged=$(bcftools view -H -i 'INFO/FFPE_ARTIFACT=1' "${out}" | wc -l)
+    echo "rows in the classified tables: $(zcat annotations.tsv.gz | wc -l), VCF records scored: ${scored}, flagged: ${flagged}" >&2
+  >>>
+
+  runtime {
+    memory: "~{jobMemory} GB"
+    cpu: "~{cores}"
+    timeout: "~{timeout}"
+    modules: "~{modules}"
+  }
+
+  output {
+    File annotatedVcf = "~{outputFileNamePrefix}_ffperase.vcf.gz"
+    File annotatedVcfIndex = "~{outputFileNamePrefix}_ffperase.vcf.gz.tbi"
+    File annotations = "annotations.tsv.gz"
+    File annotationsIndex = "annotations.tsv.gz.tbi"
+    File annotationsHeader = "annotations.hdr"
+  }
+}
+
+task repackWispPrimary {
+  input {
+    File tarball
+    File annotations
+    File annotationsIndex
+    File annotationsHeader
+    String outputFileNamePrefix
+    String modules = "bcftools/1.9 tabix/1.9"
+    Int jobMemory = 4
+    Int cores = 1
+    Int timeout = 4
+  }
+
+  parameter_meta {
+    tarball: "wisp primary-stage tarball"
+    annotations: "FFPErase calls from annotateVcf, bgzipped and indexed"
+    annotationsIndex: "Tabix index of annotations"
+    annotationsHeader: "VCF header lines describing the annotation fields"
+    outputFileNamePrefix: "Prefix for output file names"
+    modules: "Environment modules to load"
+    jobMemory: "Memory allocated for this job (GB)"
+    cores: "Number of cores allocated for this job"
+    timeout: "Hours before the job is killed"
+  }
+
+  String repacked = basename(basename(tarball, ".tar.gz"), ".tgz") + ".ffperase.tar.gz"
+
+  command <<<
+    set -euo pipefail
+
+    ln -s "~{annotations}" annotations.tsv.gz
+    ln -s "~{annotationsIndex}" annotations.tsv.gz.tbi
+
+    # Ownership, permissions and timestamps are not restored; an object-store mount
+    # refuses to set them, and nothing reads them
+    mkdir unpacked
+    tar --no-same-owner --no-same-permissions -m -xzf "~{tarball}" -C unpacked
+    top=$(find unpacked -mindepth 1 -maxdepth 1)
+    if [ "$(printf '%s\n' "${top}" | grep -c .)" -ne 1 ] || [ ! -d "${top}/purple" ]; then
+      echo "~{tarball} does not look like a wisp primary-stage tarball (one top directory holding purple/)" >&2
+      exit 1
+    fi
+
+    # Both somatic VCFs are flagged, so the PE run leaves the artifacts out whichever one it
+    # reads; the prefiltered one is what it reads by default
+    mapfile -t vcfs < <(find "${top}/purple" -maxdepth 1 -name '*.purple.somatic*.vcf.gz' | sort)
+    if [ "${#vcfs[@]}" -eq 0 ]; then
+      echo "No PURPLE somatic VCF in ~{tarball}" >&2
+      exit 1
+    fi
+    printf 'vcf\trecords\tpass_before\tpass_after\tflagged_ffpe_artifact\n' > "~{outputFileNamePrefix}_wisp_site_report.tsv"
+    for vcf in "${vcfs[@]}"; do
+      bcftools annotate -a annotations.tsv.gz -h "~{annotationsHeader}" \
+          -c CHROM,POS,REF,ALT,INFO/FFPE_PROB,INFO/FFPE_ARTIFACT -Ou "${vcf}" \
+        | bcftools filter -m + -s FFPE_ARTIFACT -e 'INFO/FFPE_ARTIFACT=1' -Oz -o flagged.vcf.gz
+      records=$(bcftools view -H "${vcf}" | wc -l)
+      before=$(bcftools view -H -f PASS "${vcf}" | wc -l)
+      after=$(bcftools view -H -f PASS flagged.vcf.gz | wc -l)
+      flagged=$(bcftools view -H -i 'FILTER~"FFPE_ARTIFACT"' flagged.vcf.gz | wc -l)
+      printf '%s\t%s\t%s\t%s\t%s\n' "$(basename "${vcf}")" "${records}" "${before}" "${after}" "${flagged}" \
+        >> "~{outputFileNamePrefix}_wisp_site_report.tsv"
+      mv flagged.vcf.gz "${vcf}"
+      tabix -f -p vcf "${vcf}"
+    done
+    cat "~{outputFileNamePrefix}_wisp_site_report.tsv" >&2
+
+    tar -czf "~{repacked}" -C unpacked "$(basename "${top}")"
+  >>>
+
+  runtime {
+    memory: "~{jobMemory} GB"
+    cpu: "~{cores}"
+    timeout: "~{timeout}"
+    modules: "~{modules}"
+  }
+
+  output {
+    File repackedTarball = "~{repacked}"
+    File siteReport = "~{outputFileNamePrefix}_wisp_site_report.tsv"
+  }
+}
+
+task copyOutputs {
+  input {
+    Array[File] files
+    String outputDirectory
+    Int jobMemory = 2
+    Int cores = 1
+    Int timeout = 4
+  }
+
+  parameter_meta {
+    files: "Workflow outputs to copy"
+    outputDirectory: "Destination directory, created if absent, on a filesystem the compute nodes see"
+    jobMemory: "Memory allocated for this job (GB)"
+    cores: "Number of cores allocated for this job"
+    timeout: "Hours before the job is killed"
+  }
+
+  command <<<
+    set -euo pipefail
+
+    mkdir -p "~{outputDirectory}"
+    xargs -a "~{write_lines(files)}" -d '\n' cp -fL -t "~{outputDirectory}"
+    ls -l "~{outputDirectory}" >&2
+  >>>
+
+  runtime {
+    memory: "~{jobMemory} GB"
+    cpu: "~{cores}"
+    timeout: "~{timeout}"
   }
 }

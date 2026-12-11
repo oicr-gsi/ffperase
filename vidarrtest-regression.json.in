@@ -9,6 +9,11 @@
             "ffperase.annotateSnvs.jobMemory": null,
             "ffperase.annotateSnvs.modules": null,
             "ffperase.annotateSnvs.timeout": null,
+            "ffperase.annotateVcf.cores": null,
+            "ffperase.annotateVcf.jobMemory": null,
+            "ffperase.annotateVcf.modules": null,
+            "ffperase.annotateVcf.timeout": null,
+            "ffperase.artifactThreshold": null,
             "ffperase.bam": {
                 "contents": {
                     "configuration": "/.mounts/labs/prod/vidarr/output-clinical/4566/90a8/9cb9/456690a89cb906f6b5f0e3b6de1b1235495c1b31c580aece89aa865c7c0a8444/OCT_011291_Ce_P_WG_v13val.filter.deduped.recalibrated.bam",
@@ -50,6 +55,9 @@
             "ffperase.collectArtifactMetrics.minMapq": null,
             "ffperase.collectArtifactMetrics.modules": null,
             "ffperase.collectArtifactMetrics.timeout": null,
+            "ffperase.copyOutputs.cores": null,
+            "ffperase.copyOutputs.jobMemory": null,
+            "ffperase.copyOutputs.timeout": null,
             "ffperase.coverage": null,
             "ffperase.doPlots": null,
             "ffperase.medianInsert": null,
@@ -58,6 +66,7 @@
             "ffperase.mergeArtifactMetrics.modules": null,
             "ffperase.mergeArtifactMetrics.timeout": null,
             "ffperase.mutationTypes": null,
+            "ffperase.outputDirectory": null,
             "ffperase.outputFileNamePrefix": "ffperase_chr21",
             "ffperase.passOnly": null,
             "ffperase.pileupIndels.cores": null,
@@ -88,6 +97,10 @@
             "ffperase.prepareInputs.modules": null,
             "ffperase.prepareInputs.timeout": null,
             "ffperase.reference": null,
+            "ffperase.repackWispPrimary.cores": null,
+            "ffperase.repackWispPrimary.jobMemory": null,
+            "ffperase.repackWispPrimary.modules": null,
+            "ffperase.repackWispPrimary.timeout": null,
             "ffperase.vcf": {
                 "contents": {
                     "configuration": "/.mounts/labs/prod/vidarr/output-clinical/c00c/9541/d31e/c00c9541d31ecd5031c8457dc9c59068bbedab0cfde8ded03487c8cfc98060a2/OCT_011291_Ce_P_WG_v13val.mutect2.filtered.vcf.gz",
@@ -99,7 +112,8 @@
                     ]
                 },
                 "type": "EXTERNAL"
-            }
+            },
+            "ffperase.wispPrimaryTarball": null
         },
         "description": "ffperase chr21: FFPE tumour OCT_011291 WG, Mutect2 filtered calls, chr21 only, SNVs and indels",
         "engineArguments": {
@@ -141,6 +155,38 @@
                 "type": "ALL"
             },
             "ffperase.indelClassified": {
+                "contents": [
+                    {
+                        "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
+                    }
+                ],
+                "type": "ALL"
+            },
+            "ffperase.annotatedVcf": {
+                "contents": [
+                    {
+                        "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
+                    }
+                ],
+                "type": "ALL"
+            },
+            "ffperase.annotatedVcfIndex": {
+                "contents": [
+                    {
+                        "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
+                    }
+                ],
+                "type": "ALL"
+            },
+            "ffperase.wispPrimaryFlagged": {
+                "contents": [
+                    {
+                        "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
+                    }
+                ],
+                "type": "ALL"
+            },
+            "ffperase.wispSiteReport": {
                 "contents": [
                     {
                         "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
