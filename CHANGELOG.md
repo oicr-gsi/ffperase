@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `wispPrimaryTarball` input: classifies the PURPLE somatic variants of a wisp primary-stage
   tarball and writes a copy whose somatic VCFs carry the FFPE_ARTIFACT filter.
 - `outputDirectory` input, for engines without `final_workflow_outputs_dir`.
+- Variants far deeper than the rest of their pileup chunk (`maxDepthRatio`, default 20x the
+  chunk's median) are skipped and left unscored; collapsed repeats otherwise stall the pileup.
 - Resources come from the modules `ffperase/1.0.0`, `ffperase-models/20250423`,
   `ffperase-report/1.0.0`, `hg38-ffperase/1.0.0`, `hg38/p12`, `wisp/3.0.0`, `bcftools/1.9`
   and `tabix/1.9`.

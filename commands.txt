@@ -250,7 +250,35 @@ This section lists command(s) run by ffperase workflow
       *) ln -s "~{bam}" input.bam; ln -s "~{bamIndex}" input.bam.bai; alignments=input.bam ;;
     esac
 
-    annotate_w_pileup "${alignments}" "~{refFasta}" "~{variants}" "pileup_~{chunkName}.txt" \
+    # Leave out variants in collapsed repeats; the chunk's median depth stands in for the
+    # sample's, which is not known yet when the pileups start
+    python3 - "${alignments}" "~{refFasta}" "~{variants}" "~{maxDepthRatio}" <<'PYEOF'
+    import statistics
+    import sys
+
+    import pysam
+
+    alignments, reference, variants, ratio = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])
+    if 0 < ratio < 1:
+        sys.exit("maxDepthRatio must be 0 or at least 1")
+    header, records = [], []
+    with open(variants) as vcf:
+        for line in vcf:
+            (header if line.startswith("#") else records).append(line)
+    with pysam.AlignmentFile(alignments, reference_filename=reference) as reads:
+        depths = [reads.count(f[0], int(f[1]) - 1, int(f[1])) for f in (r.split("\t", 2) for r in records)]
+    median = statistics.median(depths) if depths else 0
+    cap = ratio * median if ratio > 0 and median > 0 else float("inf")
+    kept = [r for r, d in zip(records, depths) if d <= cap]
+    with open("variants.vcf", "w") as out:
+        out.writelines(header + kept)
+    for record, depth in zip(records, depths):
+        if depth > cap:
+            print("skipped, too deep:", "\t".join(record.split("\t", 5)[:5]), f"reads={depth}", file=sys.stderr)
+    print(f"median variant depth {median}, cap {cap}, kept {len(kept)} of {len(records)}", file=sys.stderr)
+    PYEOF
+
+    annotate_w_pileup "${alignments}" "~{refFasta}" variants.vcf "pileup_~{chunkName}.txt" \
       --mapq ~{minMapq} \
       --baseq ~{minBaseq} \
       --depth ~{minDepth} \

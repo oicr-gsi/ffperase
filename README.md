@@ -6,7 +6,7 @@
 
 Classifies somatic SNVs and indels called on an FFPE tumour as real or FFPE artifact with [FFPErase](https://github.com/papaemmelab/nf-ffperase). For each variant, a pileup of the tumour BAM gives the allele fraction, base and mapping qualities, strand bias, insert size and read position of the supporting reads. Picard CollectSequencingArtifactMetrics, run per chromosome and merged, gives the genome-wide pre-adapter and bait-bias error rates for each base change and trinucleotide context. Median depth and insert size, which normalise the per-variant values, are measured from the same per-chromosome read stream unless given as inputs. A random-forest model trained by the FFPErase authors (one for SNVs, one for indels) then scores every variant; ARTIFACT_predicts is True for a predicted artifact and ARTIFACT_raw_predicts is the artifact probability.
 
-The Nextflow pipeline is not used: each of its processes is a WDL task here, running the upstream scripts unchanged. The alignments may be BAM or CRAM, and are checked against the chosen reference before any work. The reference may be soft-masked, so the features read an upper-case copy of the contigs carrying variants. Variants are classified by REF and first ALT allele: SNVs where both are one base, indels where their lengths differ; other records are skipped.
+The Nextflow pipeline is not used: each of its processes is a WDL task here, running the upstream scripts unchanged. The alignments may be BAM or CRAM, and are checked against the chosen reference before any work. The reference may be soft-masked, so the features read an upper-case copy of the contigs carrying variants. One departure from upstream: before the pileup, variants with more than maxDepthRatio (default 20) times their chunk's median read depth are skipped and left unscored. Collapsed repeats can carry tens of thousands of reads, and the pileup looks up every supporting read's mate, which there runs for hours; upstream has no such check. Set maxDepthRatio to 0 for upstream behaviour. Variants are classified by REF and first ALT allele: SNVs where both are one base, indels where their lengths differ; other records are skipped.
 
 The calls are also written into a copy of the classified VCF: FFPE_PROB and FFPE_ARTIFACT in INFO, and FFPE_ARTIFACT added to FILTER for predicted artifacts, with no record removed. Given a wisp primary-stage tarball instead of a VCF, the workflow classifies its PURPLE somatic variants and writes a copy of the tarball whose somatic VCFs carry the same FILTER flag. A wisp PE run on that copy measures only the sites still PASS, so FFPE artifacts are left out without any change to wisp.
 
@@ -86,6 +86,7 @@ Parameter|Value|Default|Description
 `pileupSnvs.minMapq`|Int|0|Minimum mapping quality of reads in the pileup
 `pileupSnvs.minBaseq`|Int|0|Minimum base quality of bases in the pileup
 `pileupSnvs.minDepth`|Int|0|Minimum depth to assess a variant
+`pileupSnvs.maxDepthRatio`|Float|20|Skip variants with more reads than this many times the chunk's median variant depth: collapsed repeats can carry tens of thousands of reads, and the pileup looks up every supporting read's mate, which there takes hours. Skipped variants are left unscored. 0 skips none; otherwise at least 1
 `pileupSnvs.modules`|String|"ffperase/1.0.0"|Environment modules to load besides genomeModule
 `pileupSnvs.jobMemory`|Int|8|Memory allocated for this job (GB)
 `pileupSnvs.cores`|Int|1|Number of cores allocated for this job
@@ -105,6 +106,7 @@ Parameter|Value|Default|Description
 `pileupIndels.minMapq`|Int|0|Minimum mapping quality of reads in the pileup
 `pileupIndels.minBaseq`|Int|0|Minimum base quality of bases in the pileup
 `pileupIndels.minDepth`|Int|0|Minimum depth to assess a variant
+`pileupIndels.maxDepthRatio`|Float|20|Skip variants with more reads than this many times the chunk's median variant depth: collapsed repeats can carry tens of thousands of reads, and the pileup looks up every supporting read's mate, which there takes hours. Skipped variants are left unscored. 0 skips none; otherwise at least 1
 `pileupIndels.modules`|String|"ffperase/1.0.0"|Environment modules to load besides genomeModule
 `pileupIndels.jobMemory`|Int|8|Memory allocated for this job (GB)
 `pileupIndels.cores`|Int|1|Number of cores allocated for this job
@@ -405,7 +407,35 @@ This section lists command(s) run by ffperase workflow
       *) ln -s "~{bam}" input.bam; ln -s "~{bamIndex}" input.bam.bai; alignments=input.bam ;;
     esac
 
-    annotate_w_pileup "${alignments}" "~{refFasta}" "~{variants}" "pileup_~{chunkName}.txt" \
+    # Leave out variants in collapsed repeats; the chunk's median depth stands in for the
+    # sample's, which is not known yet when the pileups start
+    python3 - "${alignments}" "~{refFasta}" "~{variants}" "~{maxDepthRatio}" <<'PYEOF'
+    import statistics
+    import sys
+
+    import pysam
+
+    alignments, reference, variants, ratio = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])
+    if 0 < ratio < 1:
+        sys.exit("maxDepthRatio must be 0 or at least 1")
+    header, records = [], []
+    with open(variants) as vcf:
+        for line in vcf:
+            (header if line.startswith("#") else records).append(line)
+    with pysam.AlignmentFile(alignments, reference_filename=reference) as reads:
+        depths = [reads.count(f[0], int(f[1]) - 1, int(f[1])) for f in (r.split("\t", 2) for r in records)]
+    median = statistics.median(depths) if depths else 0
+    cap = ratio * median if ratio > 0 and median > 0 else float("inf")
+    kept = [r for r, d in zip(records, depths) if d <= cap]
+    with open("variants.vcf", "w") as out:
+        out.writelines(header + kept)
+    for record, depth in zip(records, depths):
+        if depth > cap:
+            print("skipped, too deep:", "\t".join(record.split("\t", 5)[:5]), f"reads={depth}", file=sys.stderr)
+    print(f"median variant depth {median}, cap {cap}, kept {len(kept)} of {len(records)}", file=sys.stderr)
+    PYEOF
+
+    annotate_w_pileup "${alignments}" "~{refFasta}" variants.vcf "pileup_~{chunkName}.txt" \
       --mapq ~{minMapq} \
       --baseq ~{minBaseq} \
       --depth ~{minDepth} \
