@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.ruff_cache/
+cromwell-executions/
+cromwell-workflow-logs/
+devlog.txt
+tests/cluster_*.json
+ffperase_moduletest.wdl
+tests/output/

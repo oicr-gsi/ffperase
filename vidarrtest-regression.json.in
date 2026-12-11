@@ -1,0 +1,241 @@
+[
+    {
+        "arguments": {
+            "ffperase.annotateIndels.cores": null,
+            "ffperase.annotateIndels.jobMemory": null,
+            "ffperase.annotateIndels.modules": null,
+            "ffperase.annotateIndels.timeout": null,
+            "ffperase.annotateSnvs.cores": null,
+            "ffperase.annotateSnvs.jobMemory": null,
+            "ffperase.annotateSnvs.modules": null,
+            "ffperase.annotateSnvs.timeout": null,
+            "ffperase.annotateVcf.cores": null,
+            "ffperase.annotateVcf.jobMemory": null,
+            "ffperase.annotateVcf.modules": null,
+            "ffperase.annotateVcf.timeout": null,
+            "ffperase.artifactThreshold": null,
+            "ffperase.bam": {
+                "contents": {
+                    "configuration": "/.mounts/labs/prod/vidarr/output-clinical/4566/90a8/9cb9/456690a89cb906f6b5f0e3b6de1b1235495c1b31c580aece89aa865c7c0a8444/OCT_011291_Ce_P_WG_v13val.filter.deduped.recalibrated.bam",
+                    "externalIds": [
+                        {
+                            "id": "TEST",
+                            "provider": "TEST"
+                        }
+                    ]
+                },
+                "type": "EXTERNAL"
+            },
+            "ffperase.bamIndex": {
+                "contents": {
+                    "configuration": "/.mounts/labs/prod/vidarr/output-clinical/4566/90a8/9cb9/456690a89cb906f6b5f0e3b6de1b1235495c1b31c580aece89aa865c7c0a8444/OCT_011291_Ce_P_WG_v13val.filter.deduped.recalibrated.bai",
+                    "externalIds": [
+                        {
+                            "id": "TEST",
+                            "provider": "TEST"
+                        }
+                    ]
+                },
+                "type": "EXTERNAL"
+            },
+            "ffperase.chromosomes": [
+                "chr21"
+            ],
+            "ffperase.classifyIndels.cores": null,
+            "ffperase.classifyIndels.jobMemory": null,
+            "ffperase.classifyIndels.modules": null,
+            "ffperase.classifyIndels.timeout": null,
+            "ffperase.classifySnvs.cores": null,
+            "ffperase.classifySnvs.jobMemory": null,
+            "ffperase.classifySnvs.modules": null,
+            "ffperase.classifySnvs.timeout": null,
+            "ffperase.collectArtifactMetrics.cores": null,
+            "ffperase.collectArtifactMetrics.jobMemory": null,
+            "ffperase.collectArtifactMetrics.minBaseq": null,
+            "ffperase.collectArtifactMetrics.minMapq": null,
+            "ffperase.collectArtifactMetrics.modules": null,
+            "ffperase.collectArtifactMetrics.timeout": null,
+            "ffperase.copyOutputs.cores": null,
+            "ffperase.copyOutputs.jobMemory": null,
+            "ffperase.copyOutputs.timeout": null,
+            "ffperase.coverage": null,
+            "ffperase.doPlots": null,
+            "ffperase.medianInsert": null,
+            "ffperase.mergeArtifactMetrics.cores": null,
+            "ffperase.mergeArtifactMetrics.jobMemory": null,
+            "ffperase.mergeArtifactMetrics.modules": null,
+            "ffperase.mergeArtifactMetrics.timeout": null,
+            "ffperase.mutationTypes": null,
+            "ffperase.outputDirectory": null,
+            "ffperase.outputFileNamePrefix": "ffperase_chr21",
+            "ffperase.passOnly": null,
+            "ffperase.pileupIndels.cores": null,
+            "ffperase.pileupIndels.jobMemory": null,
+            "ffperase.pileupIndels.maxDepthRatio": null,
+            "ffperase.pileupIndels.minBaseq": null,
+            "ffperase.pileupIndels.minDepth": null,
+            "ffperase.pileupIndels.minMapq": null,
+            "ffperase.pileupIndels.modules": null,
+            "ffperase.pileupIndels.timeout": null,
+            "ffperase.pileupSnvs.cores": null,
+            "ffperase.pileupSnvs.jobMemory": null,
+            "ffperase.pileupSnvs.maxDepthRatio": null,
+            "ffperase.pileupSnvs.minBaseq": null,
+            "ffperase.pileupSnvs.minDepth": null,
+            "ffperase.pileupSnvs.minMapq": null,
+            "ffperase.pileupSnvs.modules": null,
+            "ffperase.pileupSnvs.timeout": null,
+            "ffperase.plotIndels.cores": null,
+            "ffperase.plotIndels.jobMemory": null,
+            "ffperase.plotIndels.modules": null,
+            "ffperase.plotIndels.timeout": null,
+            "ffperase.plotSnvs.cores": null,
+            "ffperase.plotSnvs.jobMemory": null,
+            "ffperase.plotSnvs.modules": null,
+            "ffperase.plotSnvs.timeout": null,
+            "ffperase.prepareInputs.chunkSize": null,
+            "ffperase.prepareInputs.cores": null,
+            "ffperase.prepareInputs.jobMemory": null,
+            "ffperase.prepareInputs.modules": null,
+            "ffperase.prepareInputs.timeout": null,
+            "ffperase.reference": null,
+            "ffperase.repackWispPrimary.cores": null,
+            "ffperase.repackWispPrimary.jobMemory": null,
+            "ffperase.repackWispPrimary.modules": null,
+            "ffperase.repackWispPrimary.timeout": null,
+            "ffperase.vcf": {
+                "contents": {
+                    "configuration": "/.mounts/labs/prod/vidarr/output-clinical/c00c/9541/d31e/c00c9541d31ecd5031c8457dc9c59068bbedab0cfde8ded03487c8cfc98060a2/OCT_011291_Ce_P_WG_v13val.mutect2.filtered.vcf.gz",
+                    "externalIds": [
+                        {
+                            "id": "TEST",
+                            "provider": "TEST"
+                        }
+                    ]
+                },
+                "type": "EXTERNAL"
+            },
+            "ffperase.wispPrimaryTarball": null
+        },
+        "description": "ffperase chr21: FFPE tumour OCT_011291 WG, Mutect2 filtered calls, chr21 only, SNVs and indels",
+        "engineArguments": {
+            "write_to_cache": false,
+            "read_from_cache": false
+        },
+        "id": "ffperase_chr21",
+        "metadata": {
+            "ffperase.preAdapterMetrics": {
+                "contents": [
+                    {
+                        "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
+                    }
+                ],
+                "type": "ALL"
+            },
+            "ffperase.baitBiasMetrics": {
+                "contents": [
+                    {
+                        "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
+                    }
+                ],
+                "type": "ALL"
+            },
+            "ffperase.bamStats": {
+                "contents": [
+                    {
+                        "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
+                    }
+                ],
+                "type": "ALL"
+            },
+            "ffperase.snvClassified": {
+                "contents": [
+                    {
+                        "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
+                    }
+                ],
+                "type": "ALL"
+            },
+            "ffperase.indelClassified": {
+                "contents": [
+                    {
+                        "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
+                    }
+                ],
+                "type": "ALL"
+            },
+            "ffperase.annotatedVcf": {
+                "contents": [
+                    {
+                        "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
+                    }
+                ],
+                "type": "ALL"
+            },
+            "ffperase.annotatedVcfIndex": {
+                "contents": [
+                    {
+                        "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
+                    }
+                ],
+                "type": "ALL"
+            },
+            "ffperase.wispPrimaryFlagged": {
+                "contents": [
+                    {
+                        "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
+                    }
+                ],
+                "type": "ALL"
+            },
+            "ffperase.wispSiteReport": {
+                "contents": [
+                    {
+                        "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
+                    }
+                ],
+                "type": "ALL"
+            },
+            "ffperase.snvDistributionPlot": {
+                "contents": [
+                    {
+                        "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
+                    }
+                ],
+                "type": "ALL"
+            },
+            "ffperase.snvCircosPlot": {
+                "contents": [
+                    {
+                        "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
+                    }
+                ],
+                "type": "ALL"
+            },
+            "ffperase.indelDistributionPlot": {
+                "contents": [
+                    {
+                        "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
+                    }
+                ],
+                "type": "ALL"
+            },
+            "ffperase.indelCircosPlot": {
+                "contents": [
+                    {
+                        "outputDirectory": "@SCRATCH@/@DATE@_Workflow_ffperase_chr21_@JENKINSID@"
+                    }
+                ],
+                "type": "ALL"
+            }
+        },
+        "validators": [
+            {
+                "metrics_calculate": "@CHECKOUT@/tests/calculate.sh",
+                "metrics_compare": "@CHECKOUT@/tests/compare.sh",
+                "output_metrics": "/.mounts/labs/gsi/testdata/ffperase/output_metrics/workflow_chr21.metrics",
+                "type": "script"
+            }
+        ]
+    }
+]
